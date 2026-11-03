@@ -239,18 +239,18 @@ def plot_ureasil_case_study(
         sublab_id=sublab_id,
     )
 
-    fig, base_axes = plt.subplots(nrows=2, ncols=1, figsize=(16, 12))
-    fig.subplots_adjust(hspace=0.6)
+    fig, base_axes = plt.subplots(nrows=2, ncols=1, figsize=(16, 14))
+    fig.subplots_adjust(hspace=1.0)
 
     metric_colors = {
         "sash": "#1f77b4",
         "light": "#f39c12",
         "power": "#8e44ad",
     }
-    title_fontsize = 26
-    axis_label_fontsize = 22
-    tick_fontsize = 22
-    legend_fontsize = 22
+    title_fontsize = 39
+    axis_label_fontsize = 33
+    tick_fontsize = 33
+    legend_fontsize = 33
 
     # Keep metric scales consistent between Bad and Good panels.
     metric_limits: Dict[str, Tuple[float, float]] = {}
