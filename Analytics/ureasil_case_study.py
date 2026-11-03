@@ -11,7 +11,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from Labsense_SQL.Fumehood_dashboard import calculate_sash_percentage_open
 
 DEFAULT_UREASIL_PATH = Path(
-    r"Z:\LabsenseExports\Ned Loveridge Data\Case study ureasil\UreasilCaseStudy.xlsx"
+    r"C:\Labsense\Exported data\Case study ureasil\UreasilCaseStudy.xlsx"
 )
 
 _METRIC_DISPLAY_NAMES = {
@@ -25,7 +25,7 @@ _GROUP_ORDER = ("Bad", "Good")
 
 _GROUP_COLUMN_OFFSETS = {
     "Bad": 0,
-    "Good": 6,
+    "Good": 4,
 }
 
 _LIGHT_MATCH_WINDOWS = {
@@ -124,7 +124,8 @@ def load_ureasil_case_study_data(
 
     The workbook stores two logical header rows:
     - row 1: group labels (`Bad`, `Good`)
-    - row 2: repeated `Timestamp` and metric names for each series
+    - row 2: one `Timestamp` column followed by `sash`, `light`, and `power`
+      columns for each group
 
     Returns a nested mapping of group -> metric -> DataFrame where each DataFrame
     contains `Timestamp` plus a single value column.
@@ -135,9 +136,9 @@ def load_ureasil_case_study_data(
         raise FileNotFoundError(f"Workbook not found: {workbook_path}")
 
     raw_df = pd.read_excel(workbook_path, header=None)
-    if raw_df.shape[0] < 3 or raw_df.shape[1] < 12:
+    if raw_df.shape[0] < 3 or raw_df.shape[1] < 8:
         raise ValueError(
-            "Unexpected workbook layout. Expected at least 3 rows and 12 columns."
+            "Unexpected workbook layout. Expected at least 3 rows and 8 columns."
         )
 
     parsed_data: Dict[str, Dict[str, pd.DataFrame]] = {}
@@ -145,9 +146,16 @@ def load_ureasil_case_study_data(
     for group_name, start_col in _GROUP_COLUMN_OFFSETS.items():
         metric_frames: Dict[str, pd.DataFrame] = {}
 
-        for offset in range(0, 6, 2):
-            timestamp_col = start_col + offset
-            value_col = timestamp_col + 1
+        timestamp_col = start_col
+        timestamp_name = str(raw_df.iat[1, timestamp_col]).strip().lower()
+        if timestamp_name != "timestamp":
+            raise ValueError(
+                f"Unexpected timestamp column '{raw_df.iat[1, timestamp_col]}' "
+                f"in {group_name} block."
+            )
+
+        for offset in range(1, 4):
+            value_col = start_col + offset
             metric_name = str(raw_df.iat[1, value_col]).strip().lower()
 
             if metric_name not in _METRIC_DISPLAY_NAMES:
@@ -216,11 +224,12 @@ def plot_ureasil_case_study(
     the plot. If `output_path` is provided, the figure is also saved there.
     """
 
-    import matplotlib.dates as mdates
     import matplotlib.pyplot as plt
     from matplotlib.lines import Line2D
+    from matplotlib.ticker import FormatStrFormatter
 
     # Preserve editable text in exported PDF files.
+    plt.rcParams["font.family"] = "Arial"
     plt.rcParams["pdf.fonttype"] = 42
     plt.rcParams["ps.fonttype"] = 42
 
@@ -230,19 +239,18 @@ def plot_ureasil_case_study(
         sublab_id=sublab_id,
     )
 
-    fig, base_axes = plt.subplots(
-        nrows=2, ncols=1, figsize=(16, 12), constrained_layout=True
-    )
+    fig, base_axes = plt.subplots(nrows=2, ncols=1, figsize=(16, 12))
+    fig.subplots_adjust(hspace=0.6)
 
     metric_colors = {
         "sash": "#1f77b4",
         "light": "#f39c12",
         "power": "#8e44ad",
     }
-    title_fontsize = 22
-    axis_label_fontsize = 18
-    tick_fontsize = 15
-    legend_fontsize = 15
+    title_fontsize = 26
+    axis_label_fontsize = 22
+    tick_fontsize = 22
+    legend_fontsize = 22
 
     # Keep metric scales consistent between Bad and Good panels.
     metric_limits: Dict[str, Tuple[float, float]] = {}
@@ -268,6 +276,10 @@ def plot_ureasil_case_study(
 
     for col_index, group_name in enumerate(_GROUP_ORDER):
         group_data = parsed_data[group_name]
+        group_start_timestamp = pd.concat(
+            [group_data[metric_name]["Timestamp"] for metric_name in _METRIC_ORDER],
+            ignore_index=True,
+        ).min()
         sash_ax = base_axes[col_index]
         light_ax = sash_ax.twinx()
         power_ax = sash_ax.twinx()
@@ -285,26 +297,26 @@ def plot_ureasil_case_study(
         power_df = group_data["power"]
 
         sash_ax.plot(
-            sash_df["Timestamp"],
+            (sash_df["Timestamp"] - group_start_timestamp).dt.total_seconds() / 3600,
             sash_df[_METRIC_DISPLAY_NAMES["sash"]],
             color=metric_colors["sash"],
-            linewidth=1.6,
+            linewidth=2.8,
         )
         light_ax.plot(
-            light_df["Timestamp"],
+            (light_df["Timestamp"] - group_start_timestamp).dt.total_seconds() / 3600,
             light_df[_METRIC_DISPLAY_NAMES["light"]],
             color=metric_colors["light"],
-            linewidth=1.4,
+            linewidth=2.6,
         )
         power_ax.plot(
-            power_df["Timestamp"],
+            (power_df["Timestamp"] - group_start_timestamp).dt.total_seconds() / 3600,
             power_df[_METRIC_DISPLAY_NAMES["power"]],
             color=metric_colors["power"],
-            linewidth=1.4,
+            linewidth=2.6,
         )
 
-        sash_ax.set_title(f"{group_name} Sensors", fontsize=title_fontsize, pad=34)
-        sash_ax.set_xlabel("Time", fontsize=axis_label_fontsize)
+        sash_ax.set_title(f"{group_name} Practice", fontsize=title_fontsize, pad=56)
+        sash_ax.set_xlabel("Duration (hours)", fontsize=axis_label_fontsize)
         sash_ax.set_ylabel(
             "Sash Opening (%)",
             color=metric_colors["sash"],
@@ -327,13 +339,13 @@ def plot_ureasil_case_study(
             axis="y", colors=metric_colors["power"], labelsize=tick_fontsize
         )
         sash_ax.tick_params(axis="x", labelsize=tick_fontsize)
+        sash_ax.xaxis.set_major_formatter(FormatStrFormatter("%.2f"))
 
         sash_ax.set_ylim(*metric_limits["sash"])
         light_ax.set_ylim(*metric_limits["light"])
         power_ax.set_ylim(*metric_limits["power"])
 
         sash_ax.grid(True, alpha=0.3)
-        sash_ax.xaxis.set_major_formatter(mdates.DateFormatter("%H:%M"))
 
         legend_handles = [
             Line2D(
@@ -345,7 +357,7 @@ def plot_ureasil_case_study(
         sash_ax.legend(
             handles=legend_handles,
             loc="lower center",
-            bbox_to_anchor=(0.5, 1.01),
+            bbox_to_anchor=(0.5, 1.0),
             borderaxespad=0.0,
             fontsize=legend_fontsize,
             ncol=3,
