@@ -212,6 +212,113 @@ def load_ureasil_case_study_data(
     return parsed_data
 
 
+def summarize_ureasil_case_study_data(
+    parsed_data: Dict[str, Dict[str, pd.DataFrame]],
+    light_threshold_lux: float = 100.0,
+    sash_threshold_percent: float = 2.0,
+) -> pd.DataFrame:
+    """Summarize light-on time, sash opening, and energy for Bad/Good periods.
+
+    Light-on duration is estimated by linear interpolation between adjacent
+    readings. Power is trapezoidally integrated over each period's timestamps.
+    """
+    summaries = []
+    for group_name in _GROUP_ORDER:
+        light_df = (
+            parsed_data[group_name]["light"]
+            .sort_values("Timestamp")
+            .drop_duplicates("Timestamp", keep="last")
+        )
+        light_col = _METRIC_DISPLAY_NAMES["light"]
+        light_values = light_df[light_col].to_numpy(dtype=float)
+
+        light_on_seconds = 0.0
+        light_observed_seconds = 0.0
+        for index in range(len(light_df) - 1):
+            elapsed_seconds = (
+                light_df["Timestamp"].iloc[index + 1]
+                - light_df["Timestamp"].iloc[index]
+            ).total_seconds()
+            if elapsed_seconds <= 0:
+                continue
+
+            start_value = light_values[index]
+            end_value = light_values[index + 1]
+            light_observed_seconds += elapsed_seconds
+            if start_value > light_threshold_lux and end_value > light_threshold_lux:
+                light_on_seconds += elapsed_seconds
+            elif (start_value > light_threshold_lux) != (
+                end_value > light_threshold_lux
+            ):
+                crossing_fraction = (light_threshold_lux - start_value) / (
+                    end_value - start_value
+                )
+                above_fraction = (
+                    1.0 - crossing_fraction
+                    if end_value > light_threshold_lux
+                    else crossing_fraction
+                )
+                light_on_seconds += elapsed_seconds * above_fraction
+
+        if light_observed_seconds == 0:
+            raise ValueError(
+                f"Cannot calculate light-on time for {group_name}: "
+                "at least two distinct light timestamps are required."
+            )
+
+        sash_df = parsed_data[group_name]["sash"]
+        sash_col = _METRIC_DISPLAY_NAMES["sash"]
+        sash_values = sash_df.loc[sash_df[sash_col] > sash_threshold_percent, sash_col]
+        if sash_values.empty:
+            raise ValueError(
+                f"Cannot calculate average sash opening for {group_name}: "
+                f"no readings exceed {sash_threshold_percent}%."
+            )
+
+        power_df = (
+            parsed_data[group_name]["power"]
+            .sort_values("Timestamp")
+            .drop_duplicates("Timestamp", keep="last")
+        )
+        power_col = _METRIC_DISPLAY_NAMES["power"]
+        power_values = power_df[power_col].to_numpy(dtype=float)
+        energy_kwh = 0.0
+        period_seconds = 0.0
+        for index in range(len(power_df) - 1):
+            elapsed_hours = (
+                power_df["Timestamp"].iloc[index + 1]
+                - power_df["Timestamp"].iloc[index]
+            ).total_seconds() / 3600.0
+            if elapsed_hours <= 0:
+                continue
+            period_seconds += elapsed_hours * 3600.0
+            energy_kwh += (
+                (power_values[index] + power_values[index + 1]) / 2.0
+            ) * elapsed_hours
+
+        if period_seconds == 0:
+            raise ValueError(
+                f"Cannot calculate energy for {group_name}: "
+                "at least two distinct power timestamps are required."
+            )
+
+        period_hours = period_seconds / 3600.0
+        summaries.append(
+            {
+                "Practice": group_name,
+                "Light > 100 lux (% of time)": (
+                    light_on_seconds / light_observed_seconds * 100.0
+                ),
+                "Average sash opening > 2% (%)": float(sash_values.mean()),
+                "Integrated energy (kWh)": energy_kwh,
+                "Average energy (kWh/hour)": energy_kwh / period_hours,
+                "Observed period (hours)": period_hours,
+            }
+        )
+
+    return pd.DataFrame(summaries)
+
+
 def plot_ureasil_case_study(
     workbook_path: str | Path = DEFAULT_UREASIL_PATH,
     output_path: str | Path | None = None,
@@ -381,6 +488,8 @@ def plot_ureasil_case_study(
 
 if __name__ == "__main__":
     output_file = Path("plots") / "ureasil_case_study.png"
-    figure, _, _ = plot_ureasil_case_study(output_path=output_file)
+    figure, _, parsed_data = plot_ureasil_case_study(output_path=output_file)
+    summary = summarize_ureasil_case_study_data(parsed_data)
     print(f"Saved plot to {output_file.resolve()}")
+    print(summary.to_string(index=False, float_format=lambda value: f"{value:.2f}"))
     figure.show()
